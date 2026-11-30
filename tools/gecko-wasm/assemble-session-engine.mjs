@@ -22,4 +22,9 @@ replace('var gecko_assets_namespaceObject = ', { ov: assets.wasmSize });
 // The v6 bundle carries mixed line endings and trailing spaces in vendored
 // comments and statements. Normalize those without changing the inlined data.
 bundle = bundle.replace(/\r\n/g, '\n').replace(/[ \t]+(?=\n)/g, '');
+const paintFlag = 'const skipPaint = !this.gpu && (item.op === OP_WHEEL ||';
+if (bundle.split(paintFlag).length !== 2) throw Error('Unexpected host paint flag');
+bundle = bundle.replace(paintFlag,
+  'const pointerMotion = item.op === OP_MOUSE && item.evType === 0;\n' +
+  '        const skipPaint = !this.gpu && (pointerMotion || item.op === OP_WHEEL ||');
 await fs.writeFile(output, bundle);

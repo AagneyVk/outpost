@@ -1306,9 +1306,11 @@ class Gecko {
         };
         set(W, this.W);
         set(H, this.H);
-        // Handle scroll input without a redundant full repaint. The software
-        // paint loop presents the latest state on its next scheduled frame.
-        const skipPaint = !this.gpu && (item.op === OP_WHEEL || (item.op === OP_KEY && this.queue.some(next => next.op === OP_KEY)));
+        // Pointer motion and scrolling can arrive faster than software can paint.
+        // Apply the input immediately and let the frame loop present the result.
+        const pointerMotion = item.op === OP_MOUSE && item.evType === 0;
+        const skipPaint = !this.gpu && (pointerMotion || item.op === OP_WHEEL ||
+            (item.op === OP_KEY && this.queue.some(next => next.op === OP_KEY)));
         set(OP, item.op | (skipPaint ? 0x100 : 0) | (item.op === OP_WHEEL ? 0x200 : 0));
         set(EVTYPE, item.evType || 0);
         set(EX, item.x || 0);

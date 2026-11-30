@@ -423,17 +423,19 @@ document.querySelector('#fullscreen').addEventListener('click', async () => {
   }
 });
 
-function finishNavigation(message, certificateFailure = false) {
+function finishNavigation(message, errorTitle, canView = false) {
+  if (!navigation) return;
   clearTimeout(navigation.timer);
   navigation = undefined;
   status.textContent = message;
   releaseFrame();
   pageVisible = message.startsWith('Loaded ');
   if (pageVisible) scene.hidden = true;
-  else if (certificateFailure) {
-    showScene('HTTPS certificate could not be verified', message, true);
-    sceneInspection.hidden = !directLaunch || inspectionMode;
-  } else showScene('Page load unconfirmed', message, true, true);
+  else {
+    showScene(errorTitle ?? 'Could not open page', message, true, canView);
+    sceneInspection.hidden = errorTitle !== 'HTTPS certificate could not be verified' ||
+      !directLaunch || inspectionMode;
+  }
   updateControls();
 }
 
@@ -457,7 +459,7 @@ function reportEngineMessage(message) {
   }
   const requested = navigation.url.href;
   let matches = result[3] === requested ||
-    (result[1] === 'stop' && result[3].length === 60 && requested.startsWith(result[3]));
+    (result[3].length === 60 && requested.startsWith(result[3]));
   if (!matches && result[1] === 'stop' && result[2] === '0x00000000') {
     const redirected = URL.parse(result[3]);
     if (redirected && redirected.origin === navigation.url.origin && !redirected.username && !redirected.password) {
@@ -490,9 +492,21 @@ function reportEngineMessage(message) {
     const hint = directLaunch
       ? ' Antivirus or workplace HTTPS inspection can cause this. If it also happens on other sites, ask your device administrator.'
       : '';
-    finishNavigation('Gecko could not verify the HTTPS certificate for ' + host + '.' + hint, true);
+    finishNavigation('Gecko could not verify the HTTPS certificate for ' + host + '.' + hint,
+      'HTTPS certificate could not be verified');
   } else {
-    finishNavigation('Could not load ' + host + ' (' + result[2] + ').');
+    const code = result[2].toLowerCase();
+    if (code === '0x804b000e' || code === '0x804b0055') {
+      finishNavigation(host + ' did not respond. The site or a network filter may be dropping the connection.',
+        'Connection timed out');
+    } else if (code === '0x804b001e') {
+      finishNavigation('The address for ' + host + ' could not be resolved. Check the address or your network.',
+        'Site address not found');
+    } else {
+      finishNavigation('OUTPOST could not reach ' + host +
+        '. The site may be offline, or a firewall or proxy may be blocking it. You can edit the address and try another site.',
+        'Network connection failed');
+    }
   }
 }
 
@@ -527,20 +541,25 @@ async function navigate(url, targetPosition) {
   if (pageVisible) {
     holdFrame();
   } else showScene('Opening website', url.hostname);
-  navigation = {
-    url,
-    position: targetPosition,
-    timer: setTimeout(() => finishNavigation('Gecko did not confirm the page load. Check the canvas or try again.'), 20000),
-  };
+  const request = { url, position: targetPosition };
+  navigation = request;
+  request.timer = setTimeout(() => {
+    if (navigation === request) {
+      recovery.hidden = false;
+      finishNavigation(url.hostname + ' did not respond in time. A firewall or proxy may be blocking the connection. Try another address or restart OUTPOST if the browser is stuck.',
+        'Connection timed out', true);
+    }
+  }, 20000);
   updateControls();
   try {
     await gecko.load(url.href);
     zoomDocumentReady = true;
     if (nativeZoom) await resizeSurface();
-    canvas.focus();
+    if (navigation === request || pageVisible) canvas.focus();
   } catch {
     console.error('OUTPOST could not open the page.');
-    if (navigation?.url === url) finishNavigation('Could not open ' + url.hostname);
+    if (navigation === request) finishNavigation('OUTPOST could not open ' + url.hostname +
+      '. Try another address. If the browser is unresponsive, use the recovery controls.');
   }
 }
 

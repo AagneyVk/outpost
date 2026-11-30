@@ -5,6 +5,16 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   const context = await browser.newContext({ viewport: { width: 1400, height: 850 } });
   const baseline = process.argv.includes('--baseline');
+  const pointerMotion = process.argv.includes('--pointer-motion');
+  if (process.argv.includes('--unbatched-pointer')) {
+    await context.route('**/gecko-lab/engine/gecko-input-v7.js', async route => {
+      const response = await route.fetch();
+      const source = await response.text();
+      const batched = 'pointerMotion || item.op === OP_WHEEL';
+      assert(source.includes(batched), 'Expected the pointer paint flag in the tested engine');
+      await route.fulfill({ response, body: source.replace(batched, 'item.op === OP_WHEEL') });
+    });
+  }
   await context.route('**/gecko-lab/start.mjs', async route => {
     const response = await route.fetch();
     let source = await response.text();
@@ -59,7 +69,8 @@ try {
   const zoom = Number(process.env.OUTPOST_MEASURE_ZOOM || 100);
   for (let level = 100; level < zoom; level += 10) await page.locator('#zoom-in').click();
   await page.waitForTimeout(500);
-  const result = await page.evaluate(async zoom => {
+  const displayedScale = baseline ? 1 : zoom / 100;
+  const result = await page.evaluate(async ({ zoom, pointerMotion, displayedScale }) => {
     window.inputTrace=[]; window.paintTrace=[]; window.commandTrace=[];
     const canvas=document.querySelector('#surface'), rect=canvas.getBoundingClientRect(), ctx=canvas.getContext('2d');
     const samples=[], sentAt=[], begin=performance.now(); let sent=0, running=true;
@@ -70,26 +81,32 @@ try {
       sent+=4;
       sentAt.push({sent,t:performance.now()-begin});
       canvas.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,clientX:rect.left+500,clientY:rect.top+200,deltaY:4}));
+      if (pointerMotion) canvas.dispatchEvent(new MouseEvent('mousemove', {
+        bubbles:true, clientX:rect.left+500+i%4, clientY:rect.top+200
+      }));
       await new Promise(resolve=>setTimeout(resolve,8));
     }
     const end=performance.now();
-    await new Promise(resolve=>setTimeout(resolve,1200));
+    const target=480/displayedScale;
+    const deadline=performance.now()+20000;
+    while (Math.abs((samples.at(-1)?.shown ?? 0)-target)>2 && performance.now()<deadline) {
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
     running=false;
     return {samples,sentAt,input:window.inputTrace,commands:window.commandTrace,paint:window.paintTrace.filter(x=>x.result>0&&x.start>=begin&&x.start<=end),width:canvas.width,height:canvas.height};
-  }, zoom);
+  }, { zoom, pointerMotion, displayedScale });
   const sorted = values => values.sort((a,b)=>a-b);
   const percentile = (values,p) => values.length ? Math.round(sorted(values)[Math.floor((values.length-1)*p)]*10)/10 : 0;
   const during = result.samples.filter(s=>s.sent>40&&s.sent<480);
   const intervals = result.samples.slice(1).map((s,i)=>s.t-result.samples[i].t);
   const paintIntervals = result.paint.slice(1).map((p,i)=>p.start-result.paint[i].start);
-  const displayedScale = baseline ? 1 : zoom / 100;
   const displayedDelays = during.filter(s=>s.shown>0).map(s=>{
     const input = result.sentAt.find(entry=>entry.sent>=s.shown*displayedScale-.01);
     return input ? Math.max(0,s.t-input.t) : 0;
   });
   assert(Math.abs(result.samples.at(-1).shown - 480/displayedScale) <= 2, 'The last scroll position must reach the displayed canvas');
   assert(result.paint.length > 0, 'The gesture must produce visible frames');
-  console.log(JSON.stringify({baseline,zoom,size:[result.width,result.height],samples:result.samples.length, final:result.samples.at(-1),
+  console.log(JSON.stringify({baseline,pointerMotion,unbatchedPointer:process.argv.includes('--unbatched-pointer'),zoom,size:[result.width,result.height],samples:result.samples.length, final:result.samples.at(-1),
     lagPixels:{median:percentile(during.map(s=>s.sent-s.shown*displayedScale),.5),p95:percentile(during.map(s=>s.sent-s.shown*displayedScale),.95)},
     visualDelayMs:{median:percentile(displayedDelays,.5),p95:percentile(displayedDelays,.95)},
     frameIntervalMs:{median:percentile(intervals,.5),p95:percentile(intervals,.95)},
