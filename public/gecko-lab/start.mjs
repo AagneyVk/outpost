@@ -27,10 +27,23 @@ async function configurePrivateGecko(engine) {
       '+CanvasRandomization,+CanvasImageExtractionPrompt,+CanvasExtractionBeforeUserInputIsBlocked,' +
       '+CanvasExtractionFromThirdPartiesIsBlocked,-EfficientCanvasRandomization,' +
       '-NavigatorHWConcurrency,-NavigatorHWConcurrencyTiered');
-    for (const name of ['dom.webaudio.enabled', 'media.peerconnection.enabled',
-        'media.navigator.enabled', 'geo.enabled']) prefs.setBoolPref(name, false);
-    prefs.setBoolPref('webgl.disabled', true);
-    prefs.setBoolPref('dom.security.https_only_mode', true);
+    const defaults = prefs.getDefaultBranch('');
+    for (const [name, value] of Object.entries({
+      'dom.webaudio.enabled': false,
+      'media.peerconnection.enabled': false,
+      'media.navigator.enabled': false,
+      'geo.enabled': false,
+      'dom.gamepad.enabled': false,
+      'dom.battery.enabled': false,
+      'device.sensors.enabled': false,
+      'dom.webgpu.enabled': false,
+      'webgl.disabled': true,
+      'dom.security.https_only_mode': true,
+    })) {
+      defaults.setBoolPref(name, value);
+      prefs.lockPref(name);
+      if (!prefs.prefIsLocked(name) || prefs.getBoolPref(name) !== value) return 'privacy-policy-mismatch';
+    }
     return 'configured';
   })()`);
   if (result !== 'configured') throw Error('Could not enable private browser protections.');
@@ -742,7 +755,7 @@ start.addEventListener('click', async () => {
     showScene('Ready to browse', 'Search Google or enter a website address.', true);
     address.disabled = false;
     exitBrowser.disabled = false;
-    if (temporaryProfile) exitBrowser.textContent = 'End temporary session';
+    if (inspectionMode) exitBrowser.textContent = 'End temporary session';
     document.querySelector('#tab-strip').hidden = false;
     updateControls();
     zoomOut.disabled = privateMode || zoom === 50;
@@ -784,6 +797,16 @@ else if (resumingAfterRelay) {
   relayField.value = '';
   relayField.closest('details').hidden = true;
   if (privateMode) {
+    viewport.classList.add('private-viewport');
+    viewport.style.setProperty('--guest-aspect', `${privateDevice.width} / ${privateDevice.height}`);
+    document.querySelector('#private-mode-label').hidden = false;
+    document.querySelector('#browser-files-link').hidden = true;
+    document.querySelector('#history').hidden = true;
+    document.querySelector('#zoom-controls').hidden = true;
+    exitBrowser.textContent = 'End session';
+    document.querySelector('#welcome-title').textContent = 'Private Tor session';
+    document.querySelector('#welcome-description').textContent =
+      'Connect Tor Browser first and keep it open. This session starts with a fresh profile.';
     document.querySelector('#private-session-note').hidden = false;
     document.querySelector('#profile-options').hidden = true;
     document.querySelector('#restart-relay').hidden = true;

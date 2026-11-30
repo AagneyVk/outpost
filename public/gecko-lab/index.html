@@ -5,8 +5,11 @@
 <title>OUTPOST</title>
 <link rel="stylesheet" href="/workstation.css">
 <link rel="stylesheet" href="/gecko-lab/browser.css">
-<link rel="stylesheet" href="/tools.css"><body class="outpost-theme"><header>
+<link rel="stylesheet" href="/tools.css">
+<body class="outpost-theme">
+<header>
   <strong>OUTPOST</strong>
+  <span id="private-mode-label" hidden>Private Tor</span>
   <div class="browser-buttons" aria-label="Page navigation">
     <button id="back" type="button" aria-label="Back" title="Back" disabled>←</button>
     <button id="forward" type="button" aria-label="Forward" title="Forward" disabled>→</button>
@@ -17,7 +20,7 @@
     <button id="go" type="submit" disabled>Go</button>
   </form>
   <button id="history" type="button">History</button>
-  <div class="browser-buttons" aria-label="Page zoom">
+  <div id="zoom-controls" class="browser-buttons" aria-label="Page zoom">
     <button id="zoom-out" type="button" aria-label="Zoom out" disabled>−</button>
     <button id="zoom-reset" type="button" aria-label="Reset zoom" disabled>100%</button>
     <button id="zoom-in" type="button" aria-label="Zoom in" disabled>+</button>
@@ -26,7 +29,7 @@
   <nav id="workspace-tools" hidden>
     <a href="/workstation.html?tool=terminal" target="outpost-linux-tools">Terminal</a>
   </nav>
-  <a href="/gecko-lab/files.html" target="outpost-browser-files">Files</a>
+  <a id="browser-files-link" href="/gecko-lab/files.html" target="outpost-browser-files">Files</a>
   <button id="exit-browser" type="button" disabled>Exit &amp; export</button>
   <a id="private-session-link" href="?launch=direct&amp;private=1" hidden>Private Tor session</a>
 </header>
@@ -44,11 +47,14 @@
 <main id="browser">
   <section id="welcome">
     <div class="mark" aria-hidden="true">O</div>
-    <h1>Browse in OUTPOST</h1>
-    <p>Gecko runs inside this tab. Start the browser, then search Google or enter a website address.</p>
+    <h1 id="welcome-title">Browse in OUTPOST</h1>
+    <p id="welcome-description">Start the browser, then search Google or enter a website address.</p>
     <button id="start" class="primary" type="button">Start browser</button>
     <p id="start-error" role="alert" hidden></p>
-    <p id="private-session-note" hidden>Open Tor Browser and wait for it to connect before starting. If it stalls, open Tor Browser Settings, select Connection, and try a built-in obfs4 bridge. Keep Tor Browser open during the OUTPOST session. Saved logins aren’t restored in this mode. <a href="?launch=direct">Return to direct browsing</a></p>
+    <div id="private-session-note" hidden>
+      <p>If Tor Browser can’t connect, try a built-in obfs4 bridge under Settings → Connection.</p>
+      <a href="?launch=direct">Return to direct browsing</a>
+    </div>
     <fieldset id="inspection-options" hidden>
       <legend>HTTPS inspection compatibility</legend>
       <p id="configured-inspection-authority" hidden></p>
