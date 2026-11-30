@@ -28,6 +28,7 @@
   </nav>
   <a href="/gecko-lab/files.html" target="outpost-browser-files">Files</a>
   <button id="exit-browser" type="button" disabled>Exit &amp; export</button>
+  <a id="private-session-link" href="?launch=direct&amp;private=1" hidden>Private Tor session</a>
 </header>
 <div id="tab-strip" hidden>
   <div id="tabs" aria-label="Browser tabs"></div>
@@ -47,6 +48,7 @@
     <p>Gecko runs inside this tab. Start the browser, then search Google or enter a website address.</p>
     <button id="start" class="primary" type="button">Start browser</button>
     <p id="start-error" role="alert" hidden></p>
+    <p id="private-session-note" hidden>Open Tor Browser and wait for it to connect before starting. If it stalls, open Tor Browser Settings, select Connection, and try a built-in obfs4 bridge. Keep Tor Browser open during the OUTPOST session. Saved logins aren’t restored in this mode. <a href="?launch=direct">Return to direct browsing</a></p>
     <fieldset id="inspection-options" hidden>
       <legend>HTTPS inspection compatibility</legend>
       <p id="configured-inspection-authority" hidden></p>

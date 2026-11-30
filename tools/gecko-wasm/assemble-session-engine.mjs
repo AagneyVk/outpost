@@ -1,6 +1,7 @@
 // Reuse the reviewed v6 host UI around the matching newly built WASM glue.
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { addPrivateEngineLoader } from './privacy-glue.mjs';
 
 if (process.argv.length !== 4) throw Error('Usage: node assemble-session-engine.mjs <wasm-build-dir> <output-js>');
 const source = path.resolve(process.argv[2]);
@@ -27,4 +28,4 @@ if (bundle.split(paintFlag).length !== 2) throw Error('Unexpected host paint fla
 bundle = bundle.replace(paintFlag,
   'const pointerMotion = item.op === OP_MOUSE && item.evType === 0;\n' +
   '        const skipPaint = !this.gpu && (pointerMotion || item.op === OP_WHEEL ||');
-await fs.writeFile(output, bundle);
+await fs.writeFile(output, addPrivateEngineLoader(bundle));

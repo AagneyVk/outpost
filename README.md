@@ -6,7 +6,7 @@
 
 A browser that runs inside your browser, with encrypted profiles you can export, clear, and reopen on another device.
 
-[**Download for Windows**](https://github.com/AagneyVk/outpost/releases/tag/windows-v0.1.0) · [**Open the web app**](https://aagneyvk.github.io/outpost/) · [Run locally](#run-locally) · [MIT License](LICENSE)
+[**Download for Windows**](https://github.com/AagneyVk/outpost/releases/latest) · [**Open the web app**](https://aagneyvk.github.io/outpost/) · [Run locally](#run-locally) · [MIT License](LICENSE)
 
 </div>
 
@@ -34,6 +34,12 @@ OUTPOST runs a WebAssembly build of Gecko in a browser tab. You can browse in a 
 4. On the second device, open OUTPOST, expand **Encrypted browser profile**, and import the file with its original passphrase. Start the browser to reopen the saved tabs.
 
 Website sessions can expire or require another sign-in. The verified restore test uses a synthetic site with a persistent HttpOnly cookie. Browser Files and Linux workspace data have separate storage and export paths.
+
+## Private Tor sessions on Windows
+
+Open and connect Tor Browser on the same computer, then start the Windows launcher and choose **Private Tor session**. Keep Tor Browser open during the session. OUTPOST sends HTTPS traffic and destination names through its loopback Tor SOCKS connection. If Tor is unavailable, private navigation fails closed.
+
+Private sessions discard their OUTPOST profile on exit and start without saved tabs, history, or website logins. OUTPOST reduces selected fingerprinting signals and disables WebRTC, WebGL, Web Audio, location, and media-device access in this mode. Sites may identify you through your accounts or other signals. Private mode is available in the Windows launcher. The hosted app uses Wisp.
 
 ## Run locally
 

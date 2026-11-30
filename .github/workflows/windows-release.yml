@@ -28,4 +28,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create $env:GITHUB_REF_NAME OUTPOST-Windows-x64.exe SHA256SUMS.txt --verify-tag --title 'OUTPOST for Windows x64' --notes 'Double-click the unsigned launcher to open OUTPOST with direct networking. The web app continues to use Wisp. Managed Windows machines may block local executables or require an administrator-approved HTTPS inspection configuration.'
+          gh release create $env:GITHUB_REF_NAME OUTPOST-Windows-x64.exe SHA256SUMS.txt --verify-tag --title 'OUTPOST for Windows x64' --notes 'Double-click the unsigned launcher to open OUTPOST with direct networking. For a private Tor session, connect Tor Browser on the same computer, keep it open, and choose Private Tor session in OUTPOST. The web app continues to use Wisp. Managed Windows machines may block local executables or require an administrator-approved HTTPS inspection configuration.'

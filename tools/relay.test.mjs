@@ -2,6 +2,36 @@ import {test} from 'node:test';import assert from 'node:assert/strict';
 import http from 'node:http';import {WebSocket} from 'ws';import tls from 'node:tls';import {Duplex} from 'node:stream';
 import {attachRelay,publicAddress} from '../relay.mjs';
 import net from 'node:net';
+import {once} from 'node:events';
+
+test('Tor route forwards the hostname through SOCKS and fails closed on refusal',{timeout:5000},async()=>{
+ const proxy=net.createServer(socket=>{
+  socket.once('data',()=>{
+   socket.write(Buffer.from([5,0]));
+   socket.once('data',request=>{
+    proxy.emit('socks-request',request);
+    socket.end(Buffer.from([5,1,0,1,0,0,0,0,0,0]));
+   });
+  });
+ });
+ const server=http.createServer();
+ await new Promise(resolve=>proxy.listen(0,'127.0.0.1',resolve));
+ const relay=attachRelay(server,{torPort:proxy.address().port});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const ws=new WebSocket('ws://127.0.0.1:'+server.address().port+'/tor-network/',{origin:'http://127.0.0.1:3001'});
+ try{
+  await once(ws,'open');
+  const host=Buffer.from('outpost-probe-nonexistent.example');
+  const requested=once(proxy,'socks-request');
+  const ended=new Promise(resolve=>ws.on('message',packet=>{if(packet[0]===4)resolve(packet);}));
+  ws.send(Buffer.concat([Buffer.from([1,1,0,0,0,1,187,1]),host]));
+  assert.deepEqual((await requested)[0],Buffer.concat([Buffer.from([5,1,0,3,host.length]),host,Buffer.from([1,187])]));
+  assert.equal((await ended)[5],2);
+ }finally{
+  for(const connection of relay.clients)connection.terminate();
+  await Promise.all([new Promise(resolve=>proxy.close(resolve)),new Promise(resolve=>server.close(resolve))]);
+ }
+});
 
 test('optional SOCKS egress tunnels bytes to a validated destination',{timeout:5000},async()=>{
  const sockets=new Set();

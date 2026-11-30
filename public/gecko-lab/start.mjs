@@ -3,12 +3,42 @@ import { captureDrag } from './drag-capture.mjs';
 import { optimizeWheelQueue } from './wheel-queue.mjs';
 import { watchEngine } from './engine-watchdog.mjs';
 import { isCertificateError } from './certificate-errors.mjs';
+import { choosePrivateDevice } from './private-device.mjs';
 
 const start = document.querySelector('#start');
 const startError = document.querySelector('#start-error');
 const directLaunch = location.hostname === '127.0.0.1' &&
   new URLSearchParams(location.search).get('launch') === 'direct';
 const inspectionMode = directLaunch && new URLSearchParams(location.search).get('inspection') === '1';
+const privateMode = directLaunch && !inspectionMode && new URLSearchParams(location.search).get('private') === '1';
+const temporaryProfile = inspectionMode || privateMode;
+const privateDevice = privateMode ? choosePrivateDevice() : null;
+
+async function configurePrivateGecko(engine) {
+  // This script is constant and only runs on Gecko's own privileged page,
+  // before the address bar is enabled or any workspace content is restored.
+  await engine.load('about:config');
+  const result = await engine.evalChrome(`(() => {
+    if (location.href !== 'about:config' ||
+        document.nodePrincipal?.isSystemPrincipal !== true) return 'wrong-principal';
+    const prefs = Services.prefs;
+    prefs.setBoolPref('privacy.fingerprintingProtection', true);
+    prefs.setCharPref('privacy.fingerprintingProtection.overrides',
+      '+CanvasRandomization,+CanvasImageExtractionPrompt,+CanvasExtractionBeforeUserInputIsBlocked,' +
+      '+CanvasExtractionFromThirdPartiesIsBlocked,-EfficientCanvasRandomization,' +
+      '-NavigatorHWConcurrency,-NavigatorHWConcurrencyTiered');
+    for (const name of ['dom.webaudio.enabled', 'media.peerconnection.enabled',
+        'media.navigator.enabled', 'geo.enabled']) prefs.setBoolPref(name, false);
+    prefs.setBoolPref('webgl.disabled', true);
+    prefs.setBoolPref('dom.security.https_only_mode', true);
+    return 'configured';
+  })()`);
+  if (result !== 'configured') throw Error('Could not enable private browser protections.');
+  await engine.load('about:blank');
+  if (await engine.evalChrome('location.href') !== 'about:blank') {
+    throw Error('Could not leave Gecko’s internal configuration page.');
+  }
+}
 let configuredInspection;
 const status = document.querySelector('#status');
 const resumingAfterRelay = location.hash === '#relay-restart';
@@ -55,7 +85,9 @@ let toolsWindow;
 const recovery = document.querySelector('#browser-recovery');
 const relayRecovery = document.querySelector('#relay-recovery');
 const restartRelay = document.querySelector('#restart-relay');
-function relayDisconnected() { if (gecko) relayRecovery.hidden = false; }
+function relayDisconnected() {
+  if (gecko) (privateMode ? recovery : relayRecovery).hidden = false;
+}
 document.querySelector('#restart-engine').addEventListener('click', () => location.reload());
 document.querySelector('#workspace-tools').addEventListener('click', event => {
   const link = event.target.closest('a');
@@ -82,7 +114,7 @@ let historyWrite = Promise.resolve();
 const clearHistory = document.querySelector('#clear-history');
 
 function recordVisit(url) {
-  if (inspectionMode) return;
+  if (temporaryProfile) return;
   visits.push(url);
   historyWrite = historyWrite.then(() => writeBrowserHistory(url)).catch(error => {
     status.textContent = 'History could not be saved. ' + error.message;
@@ -128,7 +160,7 @@ let sessionWrite = Promise.resolve();
 let sessionWriteError;
 
 function saveTabs() {
-  if (inspectionMode) return;
+  if (temporaryProfile) return;
   const session = {
     tabs: tabs.map(tab => {
       const start = Math.max(0, tab.position - 49);
@@ -331,7 +363,7 @@ restartRelay.onclick = async () => {
   }
 };
 exitBrowser.onclick = async () => {
-  if (inspectionMode) {
+  if (temporaryProfile) {
     location.replace(location.pathname + '?launch=direct');
     return;
   }
@@ -401,6 +433,7 @@ for (const action of ['export', 'export-clear', 'import']) {
 }
 
 function surfaceSize() {
+  if (privateDevice) return {width: privateDevice.width, height: privateDevice.height};
   const scale = (window.devicePixelRatio || 1) * (nativeZoom ? 1 : 100 / zoom);
   return {
     width: Math.max(1, Math.round(viewport.clientWidth * scale)),
@@ -434,7 +467,7 @@ function finishNavigation(message, errorTitle, canView = false) {
   else {
     showScene(errorTitle ?? 'Could not open page', message, true, canView);
     sceneInspection.hidden = errorTitle !== 'HTTPS certificate could not be verified' ||
-      !directLaunch || inspectionMode;
+      !directLaunch || temporaryProfile;
   }
   updateControls();
 }
@@ -535,6 +568,12 @@ document.querySelector('#navigation').addEventListener('submit', event => {
 
 async function navigate(url, targetPosition) {
   if (!url || go.disabled) return;
+  if (privateMode && url.protocol !== 'https:') {
+    const message = 'Enter an HTTPS address to browse in this private session.';
+    status.textContent = message;
+    showScene('HTTPS required', message, true);
+    return;
+  }
   address.value = url.href;
   address.blur();
   status.textContent = 'Opening ' + url.hostname + '…';
@@ -611,9 +650,14 @@ start.addEventListener('click', async () => {
       }).catch(reject);
     });
     if (!acquired) throw Error('Close the other OUTPOST browser tab and try again.');
-    const custom = document.querySelector('#relay-url').value.trim();
-    const relay = custom ? new URL(custom) : new URL('/network/', location.href);
-    if (!custom) relay.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    if (privateMode) {
+      const { MemoryProfile } = await import('./inspection-memory.mjs');
+      inspectionProfile = new MemoryProfile();
+    }
+    const custom = privateMode ? '' : document.querySelector('#relay-url').value.trim();
+    const relay = privateMode ? new URL('ws://' + location.host + '/tor-network/') :
+      custom ? new URL(custom) : new URL('/network/', location.href);
+    if (!custom && !privateMode) relay.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     if (custom && (relay.protocol !== 'wss:' || relay.username || relay.password || relay.hash)) {
       throw Error('Enter a secure wss:// relay URL without credentials or a fragment.');
     }
@@ -628,22 +672,24 @@ start.addEventListener('click', async () => {
       printErr: reportEngineMessage,
       wasm: { url: new URL('./engine/gecko-input-v7.wasm.zst', import.meta.url).href, compressed: true },
       profile: inspectionProfile ?? profileName(),
-      env: { GECKO_NOWASMJIT: '1' },
+      privateCpuCount: privateDevice?.cpus,
+      env: privateMode ? { GECKO_NOWASMJIT: '1', GECKO_DARK: '0', TZ: 'UTC' } : { GECKO_NOWASMJIT: '1' },
     });
     optimizeWheelQueue(gecko, canvas);
     await gecko.init();
+    if (privateMode) await configurePrivateGecko(gecko);
     if (inspectionMode && !preparedInspectionTrust && await gecko.evalChrome('outpost:inspection-ca:' + inspectionCertificate) !== 'ok') {
       throw Error('This Gecko build could not enable inspection compatibility. The certificate was not accepted for browsing.');
     }
     watchEngine(gecko, { show: () => { recovery.hidden = false; }, hide: () => { recovery.hidden = true; } });
     sessionCookieCapability = await gecko.evalChrome('outpost:session-cookie-capability') === 'outpost-session-cookies-v1';
-    if (!inspectionMode && await hasSessionCookieSnapshot()) {
+    if (!temporaryProfile && await hasSessionCookieSnapshot()) {
       if (!sessionCookieCapability || await gecko.evalChrome('outpost:session-cookie-restore') !== 'ok')
         throw Error('Could not restore session logins. Your saved profile has not been removed.');
       await clearSessionCookieSnapshot();
     }
-    if (!inspectionMode) await restoreTabs().catch(() => console.warn('Could not restore tabs.'));
-    const savedHistory = inspectionMode ? [] : await readBrowserHistory().catch(() => {
+    if (!temporaryProfile) await restoreTabs().catch(() => console.warn('Could not restore tabs.'));
+    const savedHistory = temporaryProfile ? [] : await readBrowserHistory().catch(() => {
       console.warn('Could not read history.');
       return [];
     });
@@ -653,7 +699,7 @@ start.addEventListener('click', async () => {
         if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) visits.push(url);
       } catch {}
     }
-    clearHistory.disabled = inspectionMode;
+    clearHistory.disabled = temporaryProfile;
     // This engine paints native page zoom at device resolution. Delay setting
     // the scale until a document exists, including for restored sessions.
     nativeZoom = true;
@@ -661,7 +707,7 @@ start.addEventListener('click', async () => {
     const drawSize = async () => {
       const size = surfaceSize();
       if (nativeZoom && zoomDocumentReady) {
-        const scale = Math.round((window.devicePixelRatio || 1) * zoom * 10);
+        const scale = privateMode ? 1000 : Math.round((window.devicePixelRatio || 1) * zoom * 10);
         if (scale !== appliedScale) {
           const result = await gecko.evalChrome('outpost:zoom:' + scale);
           if (result !== 'ok') throw Error('Gecko rejected native zoom.');
@@ -696,12 +742,12 @@ start.addEventListener('click', async () => {
     showScene('Ready to browse', 'Search Google or enter a website address.', true);
     address.disabled = false;
     exitBrowser.disabled = false;
-    if (inspectionMode) exitBrowser.textContent = 'End temporary session';
+    if (temporaryProfile) exitBrowser.textContent = 'End temporary session';
     document.querySelector('#tab-strip').hidden = false;
     updateControls();
-    zoomOut.disabled = zoom === 50;
-    zoomIn.disabled = zoom === 200;
-    zoomReset.disabled = false;
+    zoomOut.disabled = privateMode || zoom === 50;
+    zoomIn.disabled = privateMode || zoom === 200;
+    zoomReset.disabled = privateMode;
     if (position >= 0 && !resumingAfterRelay) navigate(stack[position], position);
     else if (resumingAfterRelay) {
       status.textContent = 'Browser restarted. Check the last action before retrying.';
@@ -737,7 +783,12 @@ else if (resumingAfterRelay) {
   const relayField = document.querySelector('#relay-url');
   relayField.value = '';
   relayField.closest('details').hidden = true;
-  if (inspectionMode) {
+  if (privateMode) {
+    document.querySelector('#private-session-note').hidden = false;
+    document.querySelector('#profile-options').hidden = true;
+    document.querySelector('#restart-relay').hidden = true;
+    start.textContent = 'Start Tor session';
+  } else if (inspectionMode) {
     document.querySelector('#inspection-options').hidden = false;
     document.querySelector('#profile-options').hidden = true;
     document.querySelector('#restart-relay').hidden = true;
@@ -762,5 +813,8 @@ else if (resumingAfterRelay) {
       document.querySelector('#inspection-file-options').open = false;
       refreshLabel();
     }).catch(() => {});
-  } else start.click();
+  } else {
+    document.querySelector('#private-session-link').hidden = false;
+    start.click();
+  }
 }

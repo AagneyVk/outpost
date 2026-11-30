@@ -89,7 +89,7 @@ if (directLocal && existsSync(exitFile)) {
  encryptedExit = {host, port:exitPort, servername:host, ca, cert, key};
 }
 attachRelay(server, {origin,localOrigin,socksPort,encryptedExit,publicPreview,webOnly:directLocal,
- allowedHosts:directLocal ? localHosts : undefined});
+ allowedHosts:directLocal ? localHosts : undefined,torPort:directLocal ? 9150 : undefined});
 server.listen(port, bind, () => {
  console.log('OUTPOST: ' + origin);
  if (directLocal) console.log(encryptedExit ? 'Encrypted exit configured.' : 'Direct local mode: Gecko connects through this computer.');

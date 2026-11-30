@@ -31,9 +31,12 @@ async function connectSocks(port, target, destinationPort, encryptedExit) {
   socket.write(Buffer.from([5,1,0]));
   const greeting=await read(2);
   if(greeting[0]!==5||greeting[1]!==0)throw Error('SOCKS authentication rejected');
-  const address=Buffer.from(ipaddr.parse(target).toByteArray());
+  const addressType=net.isIP(target);
+  const domain=addressType ? null : Buffer.from(target,'ascii');
+  const address=domain ? Buffer.concat([Buffer.from([domain.length]),domain])
+   : Buffer.from(ipaddr.parse(target).toByteArray());
   const request=Buffer.alloc(6+address.length);
-  request.set([5,1,0,address.length===4?1:4]);
+  request.set([5,1,0,domain?3:addressType===4?1:4]);
   address.copy(request,4);
   request.writeUInt16BE(destinationPort,request.length-2);
   socket.write(request);
@@ -46,15 +49,17 @@ async function connectSocks(port, target, destinationPort, encryptedExit) {
   return socket;
  }catch(error){socket.destroy();throw error;}
 }
-export function attachRelay(server,{origin='http://127.0.0.1:3001',localOrigin,path='/network/',socksPort,encryptedExit,publicPreview=false,webOnly=false,allowedHosts}={}){
+export function attachRelay(server,{origin='http://127.0.0.1:3001',localOrigin,path='/network/',socksPort,encryptedExit,torPort,publicPreview=false,webOnly=false,allowedHosts}={}){
  const wss=new WebSocketServer({noServer:true,maxPayload:65536,perMessageDeflate:false});
  const clients=new Map();
  server.on('upgrade',(req,socket,head)=>{
   const allowedOrigin=req.headers.origin===origin||(localOrigin&&req.headers.origin===localOrigin);
-  if(req.url!==path||!allowedOrigin||(allowedHosts&&!allowedHosts.has(req.headers.host))||wss.clients.size>=16){socket.destroy();return;}
+  const acceptedRoute=req.url===path||(torPort&&req.url==='/tor-network/');
+  if(!acceptedRoute||!allowedOrigin||(allowedHosts&&!allowedHosts.has(req.headers.host))||wss.clients.size>=16){socket.destroy();return;}
   wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws,req));
  });
  wss.on('connection',(ws,req)=>{
+  const useTor=req.url==='/tor-network/';
   ws.on('error',()=>ws.terminate());
   const forwarded=req.headers['x-outpost-client-ip'];
   const client=publicPreview&&typeof forwarded==='string'&&net.isIP(forwarded)?forwarded:req.socket.remoteAddress;
@@ -79,14 +84,21 @@ export function attachRelay(server,{origin='http://127.0.0.1:3001',localOrigin,p
      const port=raw.readUInt16LE(6),host=raw.subarray(8).toString('utf8');
      const stream={socket:null,pending:[],bytes:0};streams.set(id,stream);
      if(!(port===80||port===443||(!publicPreview&&!webOnly&&port===22))||!/^[-a-zA-Z0-9.:]+$/.test(host)){end(id,4);return;}
-     const records=net.isIP(host)?[{address:host,family:net.isIP(host)}]:await lookup(host,{all:true,verbatim:true});
-     if(!records.length||records.some(r=>!publicAddress(r.address))){end(id,4);return;}
+     if(useTor&&(port!==443||host.length>253||
+       (net.isIP(host) ? !publicAddress(host) :
+        !/^[a-z\d](?:[a-z\d.-]*[a-z\d])?\.[a-z][a-z\d-]*$/i.test(host) ||
+        /\.(localhost|local|test|invalid|internal|home|lan)$/i.test(host)))){
+      end(id,4);return;
+     }
+     const records=useTor?[]:net.isIP(host)?[{address:host,family:net.isIP(host)}]:await lookup(host,{all:true,verbatim:true});
+     if(!useTor&&(!records.length||records.some(r=>!publicAddress(r.address)))){end(id,4);return;}
      if(closed||streams.get(id)!==stream)return;
      // Connect to the validated literal address: no second DNS lookup/rebinding.
      const target=records.find(r=>r.family===4)||records[0];
      let socket;
      try{
-      socket=socksPort||encryptedExit?await connectSocks(socksPort,target.address,port,encryptedExit):net.connect({host:target.address,family:target.family,port,noDelay:true});
+      if(useTor) socket=await connectSocks(torPort,host,port);
+      else socket=socksPort||encryptedExit?await connectSocks(socksPort,target.address,port,encryptedExit):net.connect({host:target.address,family:target.family,port,noDelay:true});
      }catch{end(id);return;}
      if(closed||streams.get(id)!==stream){socket.destroy();return;}
      stream.socket=socket;
